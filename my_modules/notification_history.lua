@@ -211,6 +211,359 @@ end
 -- Single-quote for `sh -c`, safe for newlines and quotes in notification text.
 local function shquote(s) return '\'' .. s:gsub('\'', '\'\\\'\'') .. '\'' end
 
+local function to_clipboard(s)
+  awful.spawn.with_shell('printf %s ' .. shquote(s) .. ' | xclip -selection clipboard')
+end
+
+--------------------------------------------------------------------------------
+-- catchable values: one-time codes
+--------------------------------------------------------------------------------
+
+-- Words that make a nearby digit run a one-time code. A bare digit run is never
+-- enough on its own: order numbers, amounts, phone numbers and dates are digit
+-- runs too, and the keyword is what tells them apart.
+--
+-- Each entry is a Lua pattern. `nocase` entries are matched against the text
+-- lowercased; string.lower folds ASCII bytes only, so an entry with an umlaut
+-- must be written lowercase and still only matches a lowercase umlaut in the
+-- text. %f frontiers keep keywords from matching inside ordinary words:
+-- "important" and "shopping" for the acronyms, "Unicode", "decode" and
+-- "barcode" for 'code'. Because 'code' only counts at a word start, every
+-- German compound that should count ends up listed on its own; add new ones
+-- the same way. 'kod' takes the Turkish suffixed forms (kodu, kodunuz,
+-- kodlarınız) but not "Kodak".
+local CODE_KEYWORDS = {
+  { '%f[%a]code', nocase = true },
+  { 'sicherheitscode', nocase = true },
+  { 'bestätigungscode', nocase = true },
+  { 'einmalcode', nocase = true },
+  { 'passcode', nocase = true },
+  { 'anmeldecode', nocase = true },
+  { 'zugangscode', nocase = true },
+  { 'aktivierungscode', nocase = true },
+  { 'freischaltcode', nocase = true },
+  { '%f[%a]verify', nocase = true },
+  { 'verification', nocase = true },
+  { 'verifizierung', nocase = true },
+  { '%f[%a]kod%f[%A]', nocase = true },
+  { '%f[%a]kodu', nocase = true },
+  { '%f[%a]kodlar', nocase = true },
+  { '%f[%a]otp%f[%A]', nocase = true },
+  { '%f[%a]pin%f[%A]', nocase = true },
+  { '%f[%a]tan%f[%A]', nocase = true },
+  -- Case-sensitive, so the compounds banks use (pushTAN, smsTAN, mTAN) match
+  -- without "Pakistan" or "Satan" doing the same.
+  { '%f[%u]TAN%f[%U]' },
+}
+
+-- Phrases where a keyword names something other than a security code. A
+-- keyword match lying inside one of these does not count. Lowercase Lua
+-- patterns, matched like the `nocase` keywords.
+local CODE_DECOYS = {
+  '%f[%a]qr[%s%-]?code',
+  '%f[%a]promo[%s%-]?code',
+  '%f[%a]coupon[%s%-]?code',
+  '%f[%a]discount[%s%-]?code',
+  '%f[%a]voucher[%s%-]?code',
+  '%f[%a]gutschein[%s%-]?code',
+  '%f[%a]rabatt[%s%-]?code',
+}
+
+local CODE_MIN, CODE_MAX = 4, 8 -- digits in a code, separators not counted
+local CODE_NEAR = 60 -- bytes allowed between a keyword and its code, either side
+
+-- Currency and percent marks. A digit run next to one (a single space allowed)
+-- is an amount, which bank TAN messages put right beside the keyword
+-- ("TAN für 1234 EUR"). Alphabetic marks only count as whole words.
+local CODE_UNITS = { '€', '$', '£', '₺', '%', 'EUR', 'USD', 'TL' }
+
+-- Append every (start, end) byte span of `pat` in `hay` to `spans`. A malformed
+-- pattern added to one of the tables above is skipped rather than raised,
+-- because this runs inside the recording path and must never cost the
+-- notification.
+local function code_find_all(hay, pat, spans)
+  local init = 1
+  while init <= #hay do
+    local ok, ks, ke = pcall(string.find, hay, pat, init)
+    if not ok or not ks then
+      break
+    end
+    spans[#spans + 1] = { ks, ke }
+    -- max() keeps a pattern that can match empty from looping in place.
+    init = math.max(ks, ke) + 1
+  end
+  return spans
+end
+
+-- Every keyword span in `text` that is not part of a decoy phrase.
+local function code_keyword_spans(text)
+  local lower = text:lower()
+  local decoys = {}
+  for _, d in ipairs(CODE_DECOYS) do
+    code_find_all(lower, d, decoys)
+  end
+  local found = {}
+  for _, k in ipairs(CODE_KEYWORDS) do
+    code_find_all(k.nocase and lower or text, k[1], found)
+  end
+  local spans = {}
+  for _, k in ipairs(found) do
+    local decoy = false
+    for _, d in ipairs(decoys) do
+      if k[1] >= d[1] and k[2] <= d[2] then
+        decoy = true
+        break
+      end
+    end
+    if not decoy then
+      spans[#spans + 1] = k
+    end
+  end
+  return spans
+end
+
+local function code_touches_unit(text, s, e)
+  local before = (text:sub(1, s - 1):gsub(' $', ''))
+  local after = (text:sub(e + 1):gsub('^ ', ''))
+  for _, m in ipairs(CODE_UNITS) do
+    local word = m:match('^%a+$') ~= nil
+    if before:sub(-#m) == m and not (word and before:sub(-#m - 1, -#m - 1):match('%a')) then
+      return true
+    end
+    if after:sub(1, #m) == m and not (word and after:sub(#m + 1, #m + 1):match('%a')) then
+      return true
+    end
+  end
+  return false
+end
+
+-- Whether the digit chain at s..e stands on its own rather than being one part
+-- of a larger token: glued to letters (A1234, 1234ab), the tail of a phone number
+-- (+49), an order reference (#12345), a decimal, a date or a time (1.234,
+-- 21.11.2026, 12:30), or an amount.
+local function code_bounded(text, s, e)
+  local b1 = s > 1 and text:sub(s - 1, s - 1) or ''
+  local b2 = s > 2 and text:sub(s - 2, s - 2) or ''
+  local a1, a2 = text:sub(e + 1, e + 1), text:sub(e + 2, e + 2)
+  if b1:match('[%w+#]') or a1:match('%w') then
+    return false
+  end
+  if (b1:match('[.,/:]') and b2:match('%d')) or (a1:match('[.,/:]') and a2:match('%d')) then
+    return false
+  end
+  return not code_touches_unit(text, s, e)
+end
+
+local function code_whole_chain(groups)
+  local digits = table.concat(groups)
+  if #digits < CODE_MIN or #digits > CODE_MAX then
+    return nil
+  end
+  if #groups > 1 then
+    local len = #groups[1]
+    if len < 2 or len > 4 then
+      return nil
+    end
+    for i = 2, #groups do
+      if #groups[i] ~= len then
+        return nil
+      end
+    end
+  end
+  return digits
+end
+
+-- The code a chain of digit groups spells and how many of its groups that
+-- takes, or nil. A chain written with separators ("790 203", "1234-5678")
+-- counts whole only when its groups are equally long: dates (2026-11-21) and
+-- phone numbers (0170 1234567) are not.
+--
+-- Failing that, the first group alone counts when it is a code by itself and
+-- longer than every group after it. That is a code followed by an unrelated
+-- number ("123456 10 Minuten"); a phone number puts its long group last and
+-- a card number has equal groups, so neither qualifies.
+local function code_from_groups(groups)
+  local whole = code_whole_chain(groups)
+  if whole then
+    return whole, #groups
+  end
+  local first = groups[1]
+  if #groups < 2 or #first < CODE_MIN or #first > CODE_MAX then
+    return nil
+  end
+  for i = 2, #groups do
+    if #groups[i] >= #first then
+      return nil
+    end
+  end
+  return first, 1
+end
+
+local function code_gap(ks, ke, s, e)
+  if e < ks then
+    return ks - e - 1
+  end
+  if s > ke then
+    return s - ke - 1
+  end
+  return 0
+end
+
+-- Echo text comes from a JSON string that parse_field hands over without
+-- decoding, so a line break in the original arrives as a literal "\n" and
+-- would otherwise glue its 'n' to a code on the next line. Phones and banks
+-- group codes with NBSP or narrow NBSP as often as with a plain space.
+local function code_normalize(text)
+  text = text:gsub('\\[nrt]', ' ')
+  text = text:gsub('\194\160', ' ')
+  return (text:gsub('\226\128\175', ' '))
+end
+
+-- Every digit chain in normalized `text` that could be a code on its own
+-- merits, keyword or not: { digits, s, e } with s..e the bytes it covers.
+local function code_candidates(text)
+  local found = {}
+  local pos = 1
+  while true do
+    local s, e = text:find('%d+', pos)
+    if not s then
+      break
+    end
+    local groups = { text:sub(s, e) }
+    local ends = { e }
+    while true do
+      local _, ge = text:find('^[ %-]%d+', e + 1)
+      if not ge then
+        break
+      end
+      groups[#groups + 1] = text:sub(e + 2, ge)
+      ends[#ends + 1] = ge
+      e = ge
+    end
+    pos = e + 1
+
+    local digits, used = code_from_groups(groups)
+    if digits and code_bounded(text, s, ends[used]) then
+      found[#found + 1] = { digits = digits, s = s, e = ends[used] }
+    end
+  end
+  return found
+end
+
+-- The one-time code in a single piece of notification text, digits only, or
+-- nil. Pure on purpose (string library only), so it can be lifted out and
+-- tested without a running WM, like the hub response parsers. When several
+-- candidates qualify, the one closest to a keyword wins.
+local function extract_code(text)
+  if type(text) ~= 'string' or text == '' then
+    return nil
+  end
+  text = code_normalize(text)
+  local spans = code_keyword_spans(text)
+  if #spans == 0 then
+    return nil
+  end
+
+  local best, best_gap
+  for _, c in ipairs(code_candidates(text)) do
+    for _, k in ipairs(spans) do
+      local g = code_gap(k[1], k[2], c.s, c.e)
+      if g <= CODE_NEAR and (not best_gap or g < best_gap) then
+        best, best_gap = c.digits, g
+      end
+    end
+  end
+  return best
+end
+
+-- The code a notification carries, from its title and body. Pure, like
+-- extract_code.
+--
+-- A keyword vouches first for a code in its own text, title before body,
+-- because that is where services that lead with the code ("790203 ist Ihr
+-- Sicherheitscode") put it. Failing that, a keyword in the title vouches for
+-- the body, which is how apps that title the notification "Verification code"
+-- send the bare code underneath. The body must then hold exactly one
+-- candidate: without a keyword next to it, a second number leaves no way to
+-- tell which one is the code.
+local function code_of(title, text)
+  local code = extract_code(title) or extract_code(text)
+  if code or type(title) ~= 'string' or type(text) ~= 'string' then
+    return code
+  end
+  if #code_keyword_spans(code_normalize(title)) == 0 then
+    return nil
+  end
+  local found = code_candidates(code_normalize(text))
+  return #found == 1 and found[1].digits or nil
+end
+
+-- A popup action that copies `code`, for a notification's actions list.
+--
+-- Copying answers nothing, so it must not reach the hub: a reported human
+-- action ends the notification on every device (SPEC 5.1, 8.4 item 16). The
+-- handler gets the notification from invoke() and marks it for the rest of
+-- the current event dispatch; guard_code_copy() reads that mark.
+--
+-- Once the code is on the clipboard the popup has served its purpose, so it
+-- is closed as `silent`, the same reason as a right click on the popup: the
+-- box goes away, the app hears nothing, no window is raised and the history
+-- row stays. The close is deferred to the end of the dispatch so it runs
+-- after the dismissed_by_user closes naughty fires for the same press, which
+-- guard_code_copy() swallows while the mark is set.
+local function code_action(code)
+  if not code then
+    return nil
+  end
+  local a = naughty.action({ name = 'Copy ' .. code })
+  a:connect_signal('invoked', function(_, n)
+    if n then
+      n._code_copy = true
+      gears.timer.delayed_call(function()
+        n._code_copy = nil
+        if n._private and not n._private.is_destroyed and not (n._hub_closed or n._hub_veto) then
+          n:destroy(naughty_reason.silent)
+        end
+      end)
+    end
+    to_clipboard(code)
+  end)
+  return a
+end
+
+-- Keep pressing the copy action from closing `n` as a click.
+--
+-- naughty closes a notification on an action press twice over, both times as
+-- dismissed_by_user: the notification's own invoked handler destroys it, and
+-- the popup box's button 1 binding, which sits on the whole box, fires for the
+-- same press right after the action widget's. Either close would reach the
+-- 'destroyed' handler as a click, make naughty/dbus.lua send the app its
+-- default action, and have rc.lua raise the source window. The first is
+-- removed by detaching that handler from this one action; the second is
+-- swallowed while the press is still being dispatched. code_action() then
+-- closes the popup itself with a reason that carries none of those effects.
+--
+-- rawset for the same reason as in hold_open: destroy() is a plain field on
+-- the object, and assignment would land in _private instead.
+local function guard_code_copy(n, a)
+  if not (n and a and n._private) then
+    return
+  end
+  if n._private.invoked_cb then
+    a:disconnect_signal('invoked', n._private.invoked_cb)
+  end
+  local inner = rawget(n, 'destroy')
+  if type(inner) ~= 'function' then
+    return
+  end
+  rawset(n, 'destroy', function(self, reason, keep_visible)
+    if self._code_copy and reason == naughty_reason.dismissed_by_user and not self._hub_closed then
+      return false
+    end
+    return inner(self, reason, keep_visible)
+  end)
+end
+
 --------------------------------------------------------------------------------
 -- freedesktop activation: a row click says what a popup click says
 --------------------------------------------------------------------------------
@@ -1125,7 +1478,7 @@ end
 -- Forward declarations: rows need the actions, actions need render().
 -- close_live lives in the hub sync section but act_delete/act_clear also
 -- close popups of entries they drop.
-local render, act_jump, act_delete
+local render, act_jump, act_delete, act_copy_code
 
 local function make_row(e, index)
   local is_sel = (index == selected)
@@ -1168,6 +1521,10 @@ local function make_row(e, index)
     awful.button({}, 1, function()
       selected = index
       act_jump()
+    end),
+    awful.button({}, 2, function()
+      selected = index
+      act_copy_code()
     end),
     awful.button({}, 3, function()
       selected = index
@@ -1223,7 +1580,7 @@ render = function()
     #entries,
     hub_connected and 'hub ✓' or 'hub ✗'
   )
-  local footer = 'j/k move · ⏎ open · y yank · d drop · C clear · click row · Esc/q close'
+  local footer = 'j/k move · ⏎ open · y yank · o code · d drop · C clear · click row · Esc/q close'
 
   ensure_popup():setup({
     {
@@ -1337,7 +1694,29 @@ local function act_yank()
     return
   end
   local payload = (e.title ~= '' and e.text ~= '') and (e.title .. ': ' .. e.text) or (e.title .. e.text)
-  awful.spawn.with_shell('printf %s ' .. shquote(payload) .. ' | xclip -selection clipboard')
+  to_clipboard(payload)
+  notification_history.hide()
+end
+
+-- Copy the one-time code in the selected row. The code is derived from the
+-- row's text on every press, so it never needs a field of its own in the cache
+-- file. Like a yank, this answers nothing: the row stays, and the hub hears
+-- nothing, because a code is wanted while the thing it unlocks is still open.
+act_copy_code = function()
+  local e = entries[selected]
+  if not e then
+    return
+  end
+  local code = code_of(e.title, e.text)
+  if not code then
+    naughty.notification({
+      app_name = SELF_APP,
+      text = 'No code in this row',
+      timeout = 2,
+    })
+    return
+  end
+  to_clipboard(code)
   notification_history.hide()
 end
 
@@ -1427,6 +1806,8 @@ local function handle_key(mod, key)
     return act_jump()
   elseif key == 'y' then
     return act_yank()
+  elseif key == 'o' then
+    return act_copy_code()
   elseif key == 'd' or key == 'Delete' then
     return act_delete()
   elseif key == 'C' then
@@ -1691,7 +2072,7 @@ end
 -- silent (D-67).
 local remote_shown = {}
 
-local render_echo
+local render_echo, replace_echo
 
 -- An echo frame: the hub has decided this device should render another
 -- device's notification.
@@ -1704,6 +2085,11 @@ local render_echo
 -- the second copy arrive (D-67).
 --
 -- So this is now: render it, unless the operator does not want echoes at all.
+--
+-- A second frame for a logical that already has an echo row is the same
+-- notification changed in place on its device (an `echo_now` rule re-announces
+-- it, typically a second SMS code reusing one notification). It updates that
+-- row rather than adding one.
 local function handle_echo(data_json)
   if REMOTE_NOTIFICATIONS == 'no' then
     return
@@ -1712,27 +2098,99 @@ local function handle_echo(data_json)
   if not logical or logical == '' then
     return
   end
+  for i, e in ipairs(entries) do
+    if e.remote and e.hub_logical == logical then
+      return replace_echo(data_json, i)
+    end
+  end
   if remote_shown[logical] then
     return
   end
   render_echo(data_json, logical)
 end
 
-render_echo = function(data_json, logical)
+-- What an echo frame says, cleaned the way rows store it.
+local function echo_fields(data_json)
   local device_id = parse_field(data_json, 'device_id')
   local device_name = parse_field(data_json, 'device_name')
   local app = parse_field(data_json, 'app')
   local app_name = parse_field(data_json, 'app_name')
-  local title = oneline(parse_field(data_json, 'title') or '')
-  local body = oneline(parse_field(data_json, 'body') or '')
+  return {
+    title = oneline(parse_field(data_json, 'title') or ''),
+    body = oneline(parse_field(data_json, 'body') or ''),
+    device_label = (device_name and device_name ~= '') and device_name or (device_id or 'remote'),
+    app_label = (app_name and app_name ~= '') and app_name or (app or 'remote'),
+  }
+end
 
-  local device_label = (device_name and device_name ~= '') and device_name or (device_id or 'remote')
-  local app_label = (app_name and app_name ~= '') and app_name or (app or 'remote')
+-- Put an echo row's popup on screen and link it to the row.
+local function echo_popup(e, f)
+  if REMOTE_NOTIFICATIONS ~= 'popup' then
+    return
+  end
+  -- Passed to the constructor because the popup is built inside it, and the
+  -- box reads the actions list only then.
+  local copy = code_action(code_of(f.title, f.body))
+  local n = naughty.notification({
+    app_name = SELF_APP, -- dropped by record(), so never re-ingested locally
+    title = f.device_label .. ': (' .. f.app_label .. ')',
+    text = (f.title ~= '' and f.body ~= '') and (f.title .. ' · ' .. f.body) or (f.title .. f.body),
+    urgency = 'normal',
+    actions = copy and { copy } or nil,
+  })
+  guard_code_copy(n, copy)
+  -- Link the live popup: dropping the history row closes it, and a user
+  -- dismissal only marks the entry seen (remote copy, never a tombstone).
+  e.notification = n
+end
+
+-- New content for the echo row at entries[i], announced like a fresh arrival.
+--
+-- The row keeps its identity: still an echo, still the same logical, so the
+-- next sync names it in `holding` exactly as before. It moves to the top and
+-- reads unread again, because to the operator it is a new message. A popup
+-- still up for the old content is closed first, so no popup goes on offering
+-- the previous code. Nothing is reported: the notification has not ended, it
+-- changed, and close_live marks its own close so the 'destroyed' handler stays
+-- quiet.
+replace_echo = function(data_json, i)
+  local e = entries[i]
+  local f = echo_fields(data_json)
+  if f.title == e.title and f.body == e.text then
+    return
+  end
+  close_live(e)
+  e.notification = nil
+  e.title, e.text = f.title, f.body
+  e.app = oneline(f.app_label)
+  e.time = os.time()
+  e.seen = false
+
+  table.remove(entries, i)
+  table.insert(entries, 1, e)
+  flush_cache()
+  refresh_count_widget()
+  if popup and popup.visible then
+    -- Keep the cursor on the row it was on. The moved row itself is followed
+    -- to the top; rows between the top and its old place shift down by one.
+    if selected == i then
+      selected = 1
+    elseif selected > 1 and selected < i then
+      selected = selected + 1
+    end
+    render()
+  end
+  echo_popup(e, f)
+end
+
+render_echo = function(data_json, logical)
+  local f = echo_fields(data_json)
+  local title, body = f.title, f.body
 
   local e = {
     time = os.time(),
     urgency = 'normal',
-    app = oneline(app_label),
+    app = oneline(f.app_label),
     title = title,
     text = body,
     client = nil,
@@ -1753,18 +2211,7 @@ render_echo = function(data_json, logical)
     render()
   end
   remote_shown[logical] = true
-
-  if REMOTE_NOTIFICATIONS == 'popup' then
-    local n = naughty.notification({
-      app_name = SELF_APP, -- dropped by record(), so never re-ingested locally
-      title = device_label .. ': (' .. app_label .. ')',
-      text = (title ~= '' and body ~= '') and (title .. ' · ' .. body) or (title .. body),
-      urgency = 'normal',
-    })
-    -- Link the live popup: dropping the history row closes it, and a user
-    -- dismissal only marks the entry seen (remote copy, never a tombstone).
-    e.notification = n
-  end
+  echo_popup(e, f)
 end
 
 -- The real local notification turned up for a logical an echo is already
@@ -2456,6 +2903,14 @@ local function record(n, args)
   })
   if dbus_id then
     hold_open(n, entries[1])
+  end
+  -- 'added' runs before naughty builds the popup, and the box reads the
+  -- actions list only once, when it is built, so this is the last point where
+  -- an appended action still shows up.
+  local copy = code_action(code_of(title, text))
+  if copy then
+    n:append_actions({ copy })
+    guard_code_copy(n, copy)
   end
   trim_entries()
 
