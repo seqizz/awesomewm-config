@@ -223,17 +223,20 @@ function fn_process_action(action, direction, player)
       else
         -- brightnessctl -m reports current and max brightness on one
         -- machine-readable line, so a single call replaces the get+max pair.
-        -- The CSV header (and any other line without numbers) is skipped.
+        -- Fields are device,class,current,percent%,max. Any line without
+        -- numbers in the current and max fields is skipped.
         awful.spawn.easy_async('brightnessctl -m', function(out)
           local current, max
           for line in out:gmatch('[^\r\n]+') do
             local f = {}
             for field in line:gmatch('[^,]+') do f[#f + 1] = field end
-            if f[4] and f[5] and tonumber(f[4]) and tonumber(f[5]) then
-              current, max = f[4], f[5]
+            if tonumber(f[3]) and tonumber(f[5]) then
+              current, max = tonumber(f[3]), tonumber(f[5])
             end
           end
-          osd.brightness(100 * tonumber(current) / tonumber(max))
+          if current and max and max > 0 then
+            osd.brightness(100 * current / max)
+          end
         end)
       end
     end)

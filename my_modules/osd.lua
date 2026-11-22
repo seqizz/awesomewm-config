@@ -156,7 +156,22 @@ local function textbox(font, align)
   })
 end
 
-local level_icon = textbox(beautiful.font_name .. ' 16')
+-- Center a textbox on what its glyph actually paints. Nerd Font icons are
+-- wider than the monospace cell they advance by and overhang it to the right,
+-- so pango's own centering, which works on the cell, leaves the icon off
+-- center against anything else in the column. The distance between the two
+-- centers does not depend on the width the layout is given.
+local function center_on_ink(tb)
+  local draw = tb.draw
+  tb.draw = function(self, context, cr, width, height)
+    local ink, logical = self._private.layout:get_pixel_extents()
+    cr:translate((logical.x + logical.width / 2) - (ink.x + ink.width / 2), 0)
+    draw(self, context, cr, width, height)
+  end
+  return tb
+end
+
+local level_icon = center_on_ink(textbox(beautiful.font_name .. ' 16'))
 local level_value = textbox(beautiful.font_small)
 
 local bar = wibox.widget({
