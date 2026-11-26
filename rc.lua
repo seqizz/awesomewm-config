@@ -922,7 +922,7 @@ client.connect_signal("property::fullscreen", function(c)
   if c.fullscreen then
     c.shape = gears.shape.rectangle
   else
-    c.shape = helpers.chamfer(dpi(12))
+    c.shape = helpers.chamfer()
   end
 end)
 

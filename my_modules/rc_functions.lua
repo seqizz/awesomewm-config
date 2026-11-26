@@ -188,7 +188,7 @@ function real_fullscreen_toggle(c)
     c.size_hints_honor = old.size_hints_honor
     -- Fall back to the default chamfer: a client that never had an explicit
     -- shape would otherwise come back square.
-    c.shape = old.shape or geo_helpers.chamfer(dpi(12))
+    c.shape = old.shape or geo_helpers.chamfer()
 
     -- Spanning past the screen boundary makes awesome re-home the client (and
     -- with it, re-tag it) by the top-left corner, so both have to be put back

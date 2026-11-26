@@ -3,28 +3,28 @@ local beautiful = require('beautiful')
 local gears = require('gears')
 local ruled = require('ruled.client')
 local my_utils = require('my_modules/my_utils')
+local geo_helpers = require('my_modules/geo_helpers')
 local xresources = require('beautiful.xresources')
 local dpi = xresources.apply_dpi
 
 local function safe_no_overlap_func(c, args)
-    local s = c.screen
-    if not s or not s.selected_tag then return end
-    return awful.placement.no_overlap(c, args)
+  local s = c.screen
+  if not s or not s.selected_tag then
+    return
+  end
+  return awful.placement.no_overlap(c, args)
 end
 
 -- hacky no_overlap definition for some edge cases, limited usage, might be removed later
-local safe_no_overlap = setmetatable(
-    { is_placement = true },
-    {
-        __call = function(_, ...) return safe_no_overlap_func(...) end,
-        __add  = getmetatable(awful.placement.no_offscreen).__add,
-    }
-)
+local safe_no_overlap = setmetatable({ is_placement = true }, {
+  __call = function(_, ...) return safe_no_overlap_func(...) end,
+  __add = getmetatable(awful.placement.no_offscreen).__add,
+})
 
 function set_rules(clientkeys)
   -- {{{ Rules
   -- Rules to apply to new clients (through the "manage" signal).
-  ruled.append_rules {
+  ruled.append_rules({
 
     -- All clients will match this rule.
     {
@@ -41,19 +41,9 @@ function set_rules(clientkeys)
         maximized_vertical = false,
         maximized = false,
         placement = safe_no_overlap + awful.placement.no_offscreen,
-        -- Chamfered (cut) top-left corner only. No builtin for this,
-        -- so hand-draw the cairo path. Set picom corner-radius = 0 or it
+        -- Chamfered (cut) top-left corner. Set picom corner-radius = 0 or it
         -- re-rounds over this shape.
-        shape = function(cr, w, h)
-          local s = dpi(12) -- cut size
-          cr:move_to(s, 0)
-          cr:line_to(0, 0)
-          cr:line_to(w, 0)
-          cr:line_to(w, h)
-          cr:line_to(0, h)
-          cr:line_to(0, s)
-          cr:close_path()
-        end,
+        shape = geo_helpers.chamfer(),
       },
     },
     -- Floating clients.
@@ -86,7 +76,7 @@ function set_rules(clientkeys)
           'gcr-prompter',
           'Gcr-prompter',
           'mpv',
-          "No Man's Sky",
+          'No Man\'s Sky',
           'Project Zomboid',
         },
         -- Note that the name property shown in xprop might be set slightly after creation of the client
@@ -322,13 +312,13 @@ function set_rules(clientkeys)
 
     -- Disable shadows on specific clients (same as picom rules)
     {
-      id = "compositor_no_shadow",
+      id = 'compositor_no_shadow',
       rule_any = {
-        class = { "firefox", "thunderbird", "TelegramDesktop", "org.telegram.desktop" },
-        type  = { "menu", "dropdown_menu", "popup_menu" },
-        name  = { "", },
+        class = { 'firefox', 'thunderbird', 'TelegramDesktop', 'org.telegram.desktop' },
+        type = { 'menu', 'dropdown_menu', 'popup_menu' },
+        name = { '' },
       },
       properties = { shadow = false },
     },
-  }
+  })
 end
