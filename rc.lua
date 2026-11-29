@@ -27,6 +27,8 @@ local touch_widget = require("my_modules/touchscreen")
 local autolock_widget = require("my_modules/autolock")
 local dynamic_separator = require("my_modules/dynamic_separator")
 local notification_history = require("my_modules/notification_history")
+-- Publishes notification senders and the playing track for the slock status row.
+require("my_modules/slock_status")
 -- Floating-window movement guide: F10 shows Move/Expand/Shrink hints around the
 -- focused floating client. Exposes a global `movement_guide` for move_or_expand.
 require("my_modules/movement_guide")

@@ -97,6 +97,15 @@ local IGNORE_PATTERNS = {}
 local IGNORE_APPS = {
   '^pasystray$',
   '^blueman$',
+}
+
+-- Senders the hub is told about but that get no history row, matched like
+-- IGNORE_APPS. For an app whose toasts are not worth re-reading here and that
+-- also notifies on another device: the ingest is what tells the hub this
+-- device has its own copy, and a device with a copy is never sent an echo of
+-- it (SPEC 8.4). The popup is shown as usual, and the hub closes the instance
+-- on the next sync, because no row names it.
+local UNRECORDED_APPS = {
   '^slack$',
 }
 
@@ -785,7 +794,14 @@ end
 -- seconds per notification. That is the price of deciding before display;
 -- the budget is bounded on purpose and on a LAN the round trip is a few ms.
 local HUB_URL = 'http://bother.bigchung.us'
-local HUB_TOKEN = 'ANANASOR4'
+-- The bearer token lives in my_modules/secret.lua, which git ignores and
+-- which sets it as a global:
+--   bother_token = '...'
+-- A missing file or variable leaves it empty: the hub answers 401, every call
+-- fails open, and notifications are shown unmanaged rather than the WM failing
+-- to load.
+pcall(require, 'my_modules/secret')
+local HUB_TOKEN = type(bother_token) == 'string' and bother_token or ''
 local HUB_TIMEOUT = 2 -- seconds, tolerance budget for the hub answer
 local HUB_PRE_SHOW = true -- false = ask the hub but never veto display
 
@@ -882,6 +898,10 @@ local function json_escape(s)
 end
 
 local function json_str(s) return '"' .. json_escape(s) .. '"' end
+
+local function url_encode(s)
+  return (tostring(s):gsub('[^%w%-%._~]', function(c) return string.format('%%%02X', c:byte()) end))
+end
 
 -- Synchronous hub call. curl owns the timeouts so a wedged hub can never
 -- hang the WM past the budget. Returns the response body or nil on failure.
@@ -2689,7 +2709,10 @@ local function start_hub_stream()
     '600',
     '-H',
     'Authorization: Bearer ' .. HUB_TOKEN,
-    HUB_URL .. '/api/v1/events/stream',
+    -- The device id is what makes this stream an echo target: the hub sends
+    -- an echo only to streams that name a device, and replays to that device
+    -- the echoes it missed while disconnected (SPEC 7.4).
+    HUB_URL .. '/api/v1/events/stream?device_id=' .. url_encode(hub_device()),
   }, {
     stdout = function(line)
       if my_gen ~= stream_gen then
@@ -2815,6 +2838,12 @@ local function record(n, args)
         n:destroy(naughty_reason.silent)
       end
     end)
+    return
+  end
+
+  -- Ingested above so the hub counts this device as holding a copy; shown by
+  -- naughty as usual, with no row to take the popup's place afterwards.
+  if matches_any(app, UNRECORDED_APPS) then
     return
   end
 
