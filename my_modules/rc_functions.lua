@@ -138,6 +138,12 @@ local real_fullscreen_state = setmetatable({}, { __mode = 'k' })
 -- change, which would recurse forever.
 local real_fullscreen_applying = false
 
+-- Lets other property::fullscreen handlers keep their hands off clients held
+-- in alternative fullscreen, where fullscreen is forced to false on purpose.
+function real_fullscreen_active(c)
+  return real_fullscreen_state[c] ~= nil
+end
+
 -- Push a client back onto its target geometry. Games are the reason this is
 -- needed: toolkits like SDL/Wine re-assert their own size (and often ask for
 -- EWMH fullscreen, which awesome would clamp back to a single screen) a moment

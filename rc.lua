@@ -920,6 +920,9 @@ client.connect_signal("property::fullscreen", function(c)
     c.fullscreen = false
     return
   end
+  -- Alternative fullscreen keeps c.fullscreen false and owns the shape itself;
+  -- re-chamfering here would cut the corner of a window spanning the panel.
+  if real_fullscreen_active(c) then return end
   -- Remove cut corners in fullscreen, restore when leaving
   if c.fullscreen then
     c.shape = gears.shape.rectangle
