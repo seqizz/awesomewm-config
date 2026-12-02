@@ -2338,10 +2338,10 @@ local function handle_hub_event(data_json)
   local retract = parse_field(data_json, 'retract')
   local cause = parse_field(data_json, 'cause') or 'unknown'
 
-  -- Nothing to cancel here any more. A notification that ends before its echo
-  -- grace elapses leaves the hub's active pool, so no echo is ever sent for it;
-  -- this client used to hold the pending echo itself and had to remember to
-  -- drop it (D-67).
+  -- Only rendered rows can be affected by an ending. The hub holds an echo back
+  -- until its grace has passed and announces it only while the notification is
+  -- active and some device still shows it, so an ending never has a pending
+  -- echo to cancel on this side (D-67, D-73).
 
   if retract == 'none' then
     local changed = false
