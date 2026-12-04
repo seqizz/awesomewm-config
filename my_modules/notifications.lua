@@ -83,6 +83,41 @@ local function title_widget(accent)
   return tb
 end
 
+-- Senders that honor the advertised "body-markup" capability (Telegram, most
+-- Qt and GTK apps) deliver the body as markup with every entity escaped, while
+-- notify-send style senders deliver raw text. The body is therefore tried as
+-- markup first, which renders &quot; &apos; &#39; and friends as the characters
+-- they stand for, and is shown as escaped plain text when pango rejects it
+-- (a bare '&' or '<' in raw text).
+local function message_widget()
+  local tb = wibox.widget({
+    widget = wibox.widget.textbox,
+    wrap = 'word',
+    valign = 'center',
+  })
+
+  local function update(n)
+    local body = n.message or ''
+    local fg = n.fg or beautiful.notification_fg or beautiful.fg_normal
+    local wrap = '<span foreground="' .. fg .. '">%s</span>'
+    tb:set_font(n.font or beautiful.notification_font or beautiful.font)
+
+    -- the spec's <a> and <img> are not pango tags, links keep their text
+    local as_markup =
+      body:gsub('<br%s*/?>', '\n'):gsub('<a%s[^>]*>', ''):gsub('</a>', ''):gsub('<img%s[^>]*>', '')
+    if not tb:set_markup_silently(wrap:format(as_markup)) then
+      tb:set_markup_silently(wrap:format(my_utils.pango_escape(body)))
+    end
+  end
+
+  rawset(tb, 'set_notification', function(_, n)
+    update(n)
+    n:connect_signal('property::message', update)
+  end)
+
+  return tb
+end
+
 -- Pressing an action button ("Mark as read", "Reply") is a complete answer to
 -- the notification: the sender gets the action and the popup closes. naughty
 -- closes it with the same reason as a click on the body, so the notification
@@ -117,7 +152,7 @@ naughty.connect_signal('request::display', function(n)
             naughty.widget.icon,
             {
               title_widget(accent),
-              naughty.widget.message,
+              message_widget(),
               spacing = dpi(2),
               layout = wibox.layout.fixed.vertical,
             },
@@ -145,9 +180,7 @@ naughty.connect_signal('request::display', function(n)
   local screen = box.screen
   active_boxes[box] = screen
 
-  box:connect_signal('property::geometry', function()
-    update_notification_bottom(screen)
-  end)
+  box:connect_signal('property::geometry', function() update_notification_bottom(screen) end)
 
   n:connect_signal('destroyed', function()
     active_boxes[box] = nil
