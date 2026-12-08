@@ -882,8 +882,8 @@ globalkeys = gears.table.join(
 )
 if ( hostname == "splinter" ) then
   gears.table.merge(globalkeys, gears.table.join(
-    awful.key({ win          }, "v",                          function() awful.spawn("vpn-toggle 'Innogames Wireguard (Primary)'") end),
-    awful.key({ win, "Shift" }, "v",                          function() awful.spawn("vpn-toggle 'Innogames Wireguard (Secondary)'") end)
+    awful.key({ win          }, "v",                          function() awful.spawn("netman vpn toggle 'Innogames Wireguard (Primary)'") end),
+    awful.key({ win, "Shift" }, "v",                          function() awful.spawn("netman vpn toggle 'Innogames Wireguard (Secondary)'") end)
   ))
   -- Shortcut cemetery
   -- awful.key({ win          }, "u",                          function() awful.spawn("/home/gurkan/clicky") end),
@@ -892,7 +892,7 @@ if ( hostname == "splinter" ) then
   -- awful.key({ win          }, "e",                          function() keyboard_widget:toggle() end),
 elseif ( hostname == "bebop" ) then
   gears.table.merge(globalkeys, gears.table.join(
-    awful.key({ win          }, "v",                          function() awful.spawn("vpn-toggle 'Truenas connection for bebop'") end)
+    awful.key({ win          }, "v",                          function() awful.spawn("netman vpn toggle 'Truenas connection for bebop'") end)
   ))
 end
 
