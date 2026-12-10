@@ -1211,6 +1211,24 @@ client.connect_signal('property::urgent', function(c)
 end)
 -- HACK END --
 
+-- A terminal asks for activation over EWMH only from its own config, e.g.
+-- wezterm's window:focus() after a click on an llm-custody request
+-- notification. The stock handler just marks a client on a hidden tag as
+-- urgent, so the tag is viewed here for the terminal classes.
+local ewmh_jump_classes = {
+  ['mainqterm'] = true,
+  ['org.wezfurlong.wezterm'] = true,
+}
+client.connect_signal('request::activate', function(c, context)
+  if context ~= 'ewmh' or not ewmh_jump_classes[c.class] or c:isvisible() then
+    return
+  end
+  local x, y, prev_scr = save_mouse_location()
+  c:jump_to()
+  -- Keyboard focus stays on the terminal, only the pointer goes back.
+  restore_mouse_location(x, y, prev_scr, printmore, false)
+end)
+
 -- Show OSD notification of current status on volume:change signal
 awesome.connect_signal('volume::change', function()
   -- Mute flag and level in one call: the mute card shows the level too, and two
