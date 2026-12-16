@@ -12,6 +12,8 @@
 local awful = require('awful')
 local beautiful = require('beautiful')
 local gears = require('gears')
+local naughty = require('naughty')
+local notification_history = require('my_modules/notification_history')
 local wibox = require('wibox')
 local dpi = beautiful.xresources.apply_dpi
 local helpers = require('my_modules/geo_helpers')
@@ -39,6 +41,40 @@ end
 local function dbg(msg)
   if printmore then
     debug_print('[osd] ' .. msg, true)
+  end
+end
+
+-- Animation failures are reported regardless of printmore. Errors raised from
+-- rubato's glib tick never reach awesome's debug::error handler (lgi prints them
+-- to stderr and kills the source), so they surface here as a persistent
+-- notification that is also kept in the notification history.
+local REPORT_ANIM_ERRORS = true
+
+local function report_anim_error(title, text)
+  dbg(title .. ': ' .. text)
+  if not REPORT_ANIM_ERRORS then
+    return
+  end
+  naughty.notification({
+    urgency = 'critical',
+    timeout = 0,
+    app_name = notification_history.internal_app,
+    title = '[osd] ' .. title,
+    text = text,
+  })
+end
+
+-- Subscribers run inside rubato's tick callback, where an uncaught error
+-- silently stops every tween. Catching it keeps the clock alive and reports the
+-- traceback. One report per subscriber, since the tick repeats at 60Hz.
+local function guarded(name, fn)
+  local reported = false
+  return function(pos)
+    local ok, err = xpcall(fn, debug.traceback, pos)
+    if not ok and not reported then
+      reported = true
+      report_anim_error('error in ' .. name .. ' tween', tostring(err))
+    end
   end
 end
 
@@ -259,17 +295,17 @@ if rubato then
   x_anim = rubato.timed({
     duration = ANIM,
     easing = rubato.easing.quadratic,
-    subscribed = set_x,
+    subscribed = guarded('x', set_x),
   })
   fade_anim = rubato.timed({
     duration = ANIM,
     easing = rubato.easing.linear,
-    subscribed = function(pos) popup.opacity = pos end,
+    subscribed = guarded('fade', function(pos) popup.opacity = pos end),
   })
   bar_anim = rubato.timed({
     duration = BAR_ANIM,
     easing = rubato.easing.quadratic,
-    subscribed = function(pos) bar.value = pos end,
+    subscribed = guarded('bar', function(pos) bar.value = pos end),
   })
 end
 
@@ -296,6 +332,45 @@ local function rubato_release_clock()
     for rate, source in pairs(bucket) do
       lgi.GLib.source_remove(source)
       bucket[rate] = nil
+    end
+  end
+end
+
+-- rubato starts a new frame clock only when its bucket has no source for that
+-- rate. If the glib source dies without rubato noticing (an error raised inside
+-- the tick callback makes lgi return false, so glib drops the source), the stale
+-- id stays in the bucket and every tween freezes until awesome restarts. Drop
+-- dead ids so rubato re-arms, and re-target the tweens that were stranded
+-- mid-flight so they get a set() call that starts the new clock.
+local function rubato_revive_clock()
+  if not rubato or not lgi_ok or not RUBATO_TIMEOUTS then
+    return
+  end
+
+  local ctx = lgi.GLib.MainContext.default()
+  local revived = false
+  for _, bucket in ipairs(RUBATO_TIMEOUTS) do
+    for rate, source in pairs(bucket) do
+      if not ctx:find_source_by_id(source) then
+        report_anim_error(
+          'rubato clock died',
+          string.format(
+            'source %s@%sHz vanished while still registered; re-armed. Cause is in the X session log (lgi callback error).',
+            tostring(source),
+            tostring(rate)
+          )
+        )
+        bucket[rate] = nil
+        revived = true
+      end
+    end
+  end
+
+  if revived then
+    for _, timed in pairs(RUBATO_MANAGER.timeds) do
+      if timed.pos ~= timed.target then
+        timed.target = timed.target
+      end
     end
   end
 end
@@ -549,6 +624,7 @@ local function show(mode, width, widget, opts)
   local s, geo = osd_target(awful.screen.focused())
   local new_anchor_x = geo.x + geo.width - width - MARGIN_RIGHT
 
+  rubato_revive_clock()
   paint_seq = paint_seq + 1
 
   -- bounds before content: the widget is laid out the moment it is assigned
@@ -644,6 +720,7 @@ local function show_level(mode, value, glyph, label)
   end
 
   local target = math.min(value, 100)
+  rubato_revive_clock() -- before the target: set() on a dead clock is lost
   if bar_anim then
     bar_anim.target = target
   else
