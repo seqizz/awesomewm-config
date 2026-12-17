@@ -2107,9 +2107,9 @@ local render_echo, replace_echo
 -- So this is now: render it, unless the operator does not want echoes at all.
 --
 -- A second frame for a logical that already has an echo row is the same
--- notification changed in place on its device (an `echo_now` rule re-announces
--- it, typically a second SMS code reusing one notification). It updates that
--- row rather than adding one.
+-- notification changed in place on its device (an echo pattern on the hub
+-- re-announces it, typically a second SMS code reusing one notification). It
+-- updates that row rather than adding one.
 local function handle_echo(data_json)
   if REMOTE_NOTIFICATIONS == 'no' then
     return
