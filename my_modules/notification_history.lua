@@ -615,7 +615,9 @@ end
 -- Senders whose ids must not be held open past their popup, matched against a
 -- lowercased app_name. Escape hatch for an app that keys something off its own
 -- notification being closed; nothing has needed it so far.
-local NO_HOLD_APPS = {}
+local NO_HOLD_APPS = {
+  '^llm%-custody$',
+}
 
 local NOTIFY_PATH = '/org/freedesktop/Notifications'
 local NOTIFY_IFACE = 'org.freedesktop.Notifications'
