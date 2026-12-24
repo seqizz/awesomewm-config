@@ -887,10 +887,17 @@ globalkeys = gears.table.join(
                                                               update_dynamic_widgets()
                                                             end)
 )
+local function toggle_vpn(connection)
+  local name = connection
+  if type(connection) == "table" then
+    name = connection[nixos_profile.refresh()]
+  end
+  if name then awful.spawn({ "petctl", "net", "vpn", "toggle", name }) end
+end
 if ( hostname == "splinter" ) then
   gears.table.merge(globalkeys, gears.table.join(
-    awful.key({ win          }, "v",                          function() awful.spawn("petctl net vpn toggle 'Innogames Wireguard (Primary)'") end),
-    awful.key({ win, "Shift" }, "v",                          function() awful.spawn("petctl net vpn toggle 'Innogames Wireguard (Secondary)'") end)
+    awful.key({ win          }, "v",                          function() toggle_vpn("Innogames Wireguard (Primary)") end),
+    awful.key({ win, "Shift" }, "v",                          function() toggle_vpn("Innogames Wireguard (Secondary)") end)
   ))
   -- Shortcut cemetery
   -- awful.key({ win          }, "u",                          function() awful.spawn("/home/gurkan/clicky") end),
@@ -899,7 +906,13 @@ if ( hostname == "splinter" ) then
   -- awful.key({ win          }, "e",                          function() keyboard_widget:toggle() end),
 elseif ( hostname == "bebop" ) then
   gears.table.merge(globalkeys, gears.table.join(
-    awful.key({ win          }, "v",                          function() awful.spawn("petctl net vpn toggle 'Truenas connection for bebop'") end)
+    awful.key({ win          }, "v",                          function() toggle_vpn({
+                                                                work = "Innogames Wireguard (Primary)",
+                                                                private = "Truenas connection for bebop",
+                                                              }) end),
+    awful.key({ win, "Shift" }, "v",                          function() toggle_vpn({
+                                                                work = "Innogames Wireguard (Secondary)",
+                                                              }) end)
   ))
 end
 
