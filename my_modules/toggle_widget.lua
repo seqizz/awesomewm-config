@@ -2,9 +2,7 @@ local awful = require('awful')
 local gears = require('gears')
 local wibox = require('wibox')
 local dpi = require('beautiful').xresources.apply_dpi
-
--- Helpful functions
-dofile(gears.filesystem.get_configuration_dir() .. "my_modules/rc_functions.lua")
+local my_utils = require('my_modules/my_utils')
 
 -- Default colors (solarized)
 local COLOR_ENABLED = '#268bd2'
@@ -78,7 +76,7 @@ local function create_toggle_widget(opts)
     dpi(2)
   )
 
-  local tooltip = get_tooltip(widget)
+  local tooltip = my_utils.get_tooltip(widget)
 
   -- Update visual appearance based on state
   local function update_visual(enabled)

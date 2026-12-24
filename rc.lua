@@ -7,6 +7,12 @@ pcall(require, "luarocks.loader")
 local vendor_base = os.getenv("HOME") .. "/.local"
 package.path = package.path .. ";" .. vendor_base .. "/awesome-?.lua;" .. vendor_base .. "/awesome-?/init.lua"
 
+-- Modifier aliases. Global and set before any require, since modules build
+-- key and button bindings with them at load time.
+win = 'Mod4'
+alt = 'Mod1'
+ctrl = 'Control'
+
 local gears = require("gears")
 local awful = require("awful")
 require("awful.autofocus")
@@ -16,6 +22,16 @@ local beautiful = require("beautiful")
 local my_theme = require('my_modules/my_theme')
 local naughty = require("naughty")
 local my_utils = require('my_modules/my_utils')
+
+-- Get config and cache paths dynamically
+local config_path = gears.filesystem.get_configuration_dir()
+local cache_path = gears.filesystem.get_cache_dir()
+
+-- some fancy functions I'm using
+-- Loaded ahead of the widget modules, which call its globals (debug_print and
+-- friends) while they are being required.
+dofile(config_path .. "my_modules/rc_functions.lua")
+
 local lain = require("lain")
 local capslock = require("my_modules/capslock")
 local mpris = require("my_modules/mpris")
@@ -43,10 +59,6 @@ hostname_fh:close()
 -- wezterm mux socket path; needed when spawning wezterm CLI from outside a wezterm pane
 wezterm_sock = os.getenv("WEZTERM_UNIX_SOCKET") or (os.getenv("HOME") .. "/.wezterm.sock")
 
--- Get config and cache paths dynamically
-local config_path = gears.filesystem.get_configuration_dir()
-local cache_path = gears.filesystem.get_cache_dir()
-
 -- debug stuff if needed
 -- global (not local) so required modules can honor it as a master debug switch
 printmore = false
@@ -72,9 +84,6 @@ end)
 -- print errors as naughty notifications
 dofile(config_path .. "my_modules/rc_errorhandling.lua")
 
--- some fancy functions I'm using
-dofile(config_path .. "my_modules/rc_functions.lua")
-
 -- define tags at the beginning
 dofile(config_path .. "my_modules/rc_tags.lua")
 
@@ -85,7 +94,9 @@ dofile(config_path .. "my_modules/rc_fn_actions.lua")
 require("my_modules/notifications")
 
 -- stuff including usernames etc
-dofile(config_path .. "my_modules/secret.lua")
+if gears.filesystem.file_readable(config_path .. "my_modules/secret.lua") then
+  dofile(config_path .. "my_modules/secret.lua")
+end
 
 -- @Reference: disable notification system
 -- package.loaded["naughty.dbus"] = {}
@@ -199,10 +210,6 @@ rofi_calc_cmd = 'rofi -dpi ' .. dpi(80) .. ' -show calc -modi calc'
 rofi_subsuper = 'rofi -dpi ' .. dpi(80) .. ' -show fb -modes \'fb:rofi-subsuper\''
 proxified_chromium_cmd =
   'chromium-browser --password-store=basic --incognito --proxy-server="socks://127.0.0.1:8080" --host-resolver-rules="MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"'
-
-win = 'Mod4'
-alt = 'Mod1'
-ctrl = 'Control'
 
 -- dropdown terminal from lain
 my_dropdown = lain.util.quake({
@@ -1177,7 +1184,8 @@ naughty.connect_signal('destroyed', function(n, reason)
     return
   end
   if reason == require('naughty.constants').notification_closed_reason.dismissed_by_user then
-    if n.clients then
+    -- naughty answers with an empty table when it knows no sender client
+    if n.clients and #n.clients > 0 then
       -- notification thingy (maybe) gave us some client names, use them
       for _, notification_client in ipairs(n.clients) do
         if not notification_client then
@@ -1185,7 +1193,7 @@ naughty.connect_signal('destroyed', function(n, reason)
           goto noclient
         end
         client_to_jump = notification_client
-        debug_print('Jumping to notification-client: ' .. client_to_jump.name, printmore)
+        debug_print('Jumping to notification-client: ' .. tostring(client_to_jump.name), printmore)
         break
         ::noclient::
       end
@@ -1194,7 +1202,9 @@ naughty.connect_signal('destroyed', function(n, reason)
       -- we will just assume when we clicked the pop-up, we have created
       -- an urgent client. So we will be optimistic, will just jump to it
       client_to_jump = get_latest_urgent_client()
-      debug_print('Jumping to latest urgent one: ' .. client_to_jump.name, printmore)
+      if client_to_jump then
+        debug_print('Jumping to latest urgent one: ' .. tostring(client_to_jump.name), printmore)
+      end
     end
   end
   if client_to_jump then
@@ -1246,11 +1256,7 @@ end)
 
 -- Show OSD notification of current brightness on brightness:change signal
 awesome.connect_signal('brightness:change', function()
-  awful.spawn.easy_async('brightnessctl -q get', function(current)
-    awful.spawn.easy_async('brightnessctl -q max', function(max)
-      osd.brightness(100 * tonumber(current) / tonumber(max))
-    end)
-  end)
+  show_panel_brightness()
 end)
 
 -- When switching to a tag with urgent clients, raise them.
@@ -1278,7 +1284,7 @@ awesome.connect_signal('startup', function(s, state)
   run_once('sleep 3 && XDG_CURRENT_DESKTOP=gnome Telegram', 'Telegram')
   run_once('pasystray')
   run_once("wezterm-mux-server --daemonize", "wezterm-mux-server")
-  run_once("wezterm connect default --class mainqterm", "mainqterm", "term")
+  run_once("wezterm connect default --class mainqterm", "mainqterm")
   run_once('picom')
 
   -- standard alt+tab

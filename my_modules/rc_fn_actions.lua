@@ -147,6 +147,27 @@ end
 
 -- }}}
 
+-- Show the laptop panel's brightness on the OSD.
+-- brightnessctl -m reports current and max brightness on one
+-- machine-readable line, so a single call replaces the get+max pair.
+-- Fields are device,class,current,percent%,max. Any line without
+-- numbers in the current and max fields is skipped.
+function show_panel_brightness()
+  awful.spawn.easy_async('brightnessctl -m', function(out)
+    local current, max
+    for line in out:gmatch('[^\r\n]+') do
+      local f = {}
+      for field in line:gmatch('[^,]+') do f[#f + 1] = field end
+      if tonumber(f[3]) and tonumber(f[5]) then
+        current, max = tonumber(f[3]), tonumber(f[5])
+      end
+    end
+    if current and max and max > 0 then
+      osd.brightness(100 * current / max)
+    end
+  end)
+end
+
 function fn_process_action(action, direction, player)
   direction = direction or 'toggle'
   player = player or nil
@@ -210,7 +231,7 @@ function fn_process_action(action, direction, player)
     if external then
       set_command = 'sudo ddcutil setvcp 10 ' .. symbol .. ' 5'
     else
-      set_command = 'brightnessctl -q s 5%-' .. symbol
+      set_command = 'brightnessctl -q s 5%' .. symbol
     end
 
     helpers.async(set_command, function(out)
@@ -221,23 +242,7 @@ function fn_process_action(action, direction, player)
           end)
         end)
       else
-        -- brightnessctl -m reports current and max brightness on one
-        -- machine-readable line, so a single call replaces the get+max pair.
-        -- Fields are device,class,current,percent%,max. Any line without
-        -- numbers in the current and max fields is skipped.
-        awful.spawn.easy_async('brightnessctl -m', function(out)
-          local current, max
-          for line in out:gmatch('[^\r\n]+') do
-            local f = {}
-            for field in line:gmatch('[^,]+') do f[#f + 1] = field end
-            if tonumber(f[3]) and tonumber(f[5]) then
-              current, max = tonumber(f[3]), tonumber(f[5])
-            end
-          end
-          if current and max and max > 0 then
-            osd.brightness(100 * current / max)
-          end
-        end)
+        show_panel_brightness()
       end
     end)
 

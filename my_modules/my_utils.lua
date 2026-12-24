@@ -285,6 +285,28 @@ local function parallelogram_gap_shape(side)
   end
 end
 
+-- Tooltip in the wibar widgets' common style, attached to one widget.
+function my_utils.get_tooltip(object_to_attach)
+  local gears = require('gears')
+  local my_theme = require('my_modules/my_theme')
+  local dpi = require('beautiful').xresources.apply_dpi
+
+  local tt = awful.tooltip({
+    align = 'bottom_right',
+    bg = my_theme.tooltip_bg,
+    fg = my_theme.tooltip_fg,
+    font = my_theme.font,
+    margin_topbottom = dpi(5),
+    objects = { object_to_attach },
+    text = '',
+    visible = false,
+  })
+  tt:set_shape(function(cr, width, height)
+    gears.shape.partially_rounded_rect(cr, width, height, false, true, true, true, 30)
+  end)
+  return tt
+end
+
 function my_utils.create_separator(opts)
   local wibox = require('wibox')
   local gears = require('gears')

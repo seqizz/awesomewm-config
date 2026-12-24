@@ -392,7 +392,7 @@ function switch_focus_without_mouse(c, dir, printmore)
     if target_tag and target_tag.layout.name == "max" then
       local prev_focused = screen_focused[new_c.screen]
       if prev_focused and prev_focused ~= new_c then
-        debug_print('switch_focus_without_mouse: max layout correction, focusing: ' .. prev_focused.name, printmore)
+        debug_print('switch_focus_without_mouse: max layout correction, focusing: ' .. tostring(prev_focused.name), printmore)
         client.focus = prev_focused
         new_c = client.focus
       end
@@ -441,6 +441,16 @@ function find_tag_by_first_word(first_word, printmore)
   end
 end
 
+-- Most recently focused client accepted by `matches`. Walks the global focus
+-- history list, so it also answers for tags that are not currently shown.
+local function latest_focused(matches)
+  for _, c in ipairs(awful.client.focus.history.list) do
+    if c.valid and matches(c) then
+      return c
+    end
+  end
+end
+
 function focus_previous_client(tag_name, printmore)
     local tag_of_gone = find_tag_by_first_word(my_utils.get_first_word(tag_name), printmore)
     if not tag_of_gone then
@@ -453,29 +463,19 @@ function focus_previous_client(tag_name, printmore)
     -- FIRST: Check actual clients currently on this tag (including new ones not in history yet)
     local clients_on_tag = tag_of_gone:clients()
     if #clients_on_tag > 0 then
-        -- We have clients on this tag, try to find one in focus history first
-        local max_history_depth = 10
-        local client_to_focus = nil
+        -- We have clients on this tag, try to find one in focus history first.
+        -- A minimized client stays in the history, and focusing it would bring
+        -- it straight back.
+        local client_to_focus = latest_focused(function(c)
+            return not c.minimized and my_utils.table_contains(clients_on_tag, c)
+        end)
 
-        for idx = 0, max_history_depth - 1 do
-            local history_client = awful.client.focus.history.get(nil, idx)
-            if not history_client then break end
-
-            -- Check if this history client is in our current tag's client list
-            for _, tag_client in ipairs(clients_on_tag) do
-                if history_client == tag_client then
-                    client_to_focus = history_client
-                    debug_print("focus_previous_client: Found client " .. client_to_focus.name .. " in both history and tag", printmore)
-                    break
-                end
-            end
-            if client_to_focus then break end
-        end
-
-        -- If no client found in history, just pick the first client on the tag
-        if not client_to_focus then
+        if client_to_focus then
+            debug_print("focus_previous_client: Found client " .. tostring(client_to_focus.name) .. " in both history and tag", printmore)
+        else
+            -- If no client found in history, just pick the first client on the tag
             client_to_focus = clients_on_tag[1]
-            debug_print("focus_previous_client: No client in history, focusing first client on tag: " .. client_to_focus.name, printmore)
+            debug_print("focus_previous_client: No client in history, focusing first client on tag: " .. tostring(client_to_focus.name), printmore)
         end
 
         client.focus = client_to_focus
@@ -484,19 +484,16 @@ function focus_previous_client(tag_name, printmore)
         -- No clients on this tag, fall back to most recent on same screen only
         debug_print("focus_previous_client: No clients on tag " .. tag_of_gone.name .. ", looking for clients on same screen", printmore)
         local current_screen = tag_of_gone.screen
-        local max_history_depth = 10
 
-        for idx = 0, max_history_depth - 1 do
-            local history_client = awful.client.focus.history.get(nil, idx)
-            if not history_client then break end
-
-            -- Only focus clients on the same screen to avoid jumping to different tags
-            if history_client.screen == current_screen then
-                client.focus = history_client
-                debug_print("focus_previous_client: Focusing screen-local client " .. history_client.name, printmore)
-                history_client:raise()
-                return
-            end
+        -- Only focus clients shown on the same screen to avoid jumping to different tags
+        local history_client = latest_focused(function(c)
+            return c.screen == current_screen and c:isvisible()
+        end)
+        if history_client then
+            client.focus = history_client
+            debug_print("focus_previous_client: Focusing screen-local client " .. tostring(history_client.name), printmore)
+            history_client:raise()
+            return
         end
         debug_print("focus_previous_client: No suitable client found, leaving focus empty", printmore)
     end
@@ -532,7 +529,7 @@ function move_focused_client_to_tag(tag_name)
   local tag_obj = find_tag_by_first_word(tag_name)
   if client.focus then
     local my_client_obj = client.focus
-    debug_print('Moving focused window (' .. my_client_obj.name .. ') to tag ' .. tag_name, printmore)
+    debug_print('Moving focused window (' .. tostring(my_client_obj.name) .. ') to tag ' .. tag_name, printmore)
     my_client_obj:move_to_tag(tag_obj)
     switch_to_tag(tag_name, printmore)
     client.focus = my_client_obj
@@ -582,18 +579,14 @@ function hide_stickies()
   end
 end
 
-function run_once(program, grep_for, on_tag)
+function run_once(program, grep_for)
   grep_for = grep_for or program:gmatch("%w+")() -- get first word
   awful.spawn.easy_async(
     "pgrep -f " .. grep_for,
     function(stdout, stderr, reason, exit_code)
       if exit_code ~= 0 then
         osd.toast("Starting " .. program, { icon = "launch" })
-        if on_tag ~= nil then
-          awful.spawn.with_shell(program, {tag = on_tag})
-        else
-          awful.spawn.with_shell(program)
-        end
+        awful.spawn.with_shell(program)
       end
     end
   )
@@ -644,7 +637,6 @@ function get_child_of(s, screens_table)
   return nil
 end
 
-local lock_file = "/tmp/awesome_wallpaper.lock"
 -- Resolve the fake screen pair that `s` belongs to.
 -- Returns left, right (left is always the fake screen, right always the real
 -- parent, matching how get_screens builds them), or nil when `s` is not part of
@@ -773,33 +765,18 @@ local function set_wallpaper(s)
   ), s, false)
 end
 
-local function is_fresh(filepath, max_age_seconds)
-    local f = io.popen("stat -c %Y " .. filepath)
-    if not f then return false end
-    local mod_time = tonumber(f:read("*all"))
-    f:close()
-    if not mod_time then return false end
-    return (os.time() - mod_time) < max_age_seconds
-end
-
+-- The request is emitted once per screen, and again for every screen whenever
+-- one of them changes geometry. One pending timer collects the whole burst and
+-- then paints all screens in a single pass.
+local wallpaper_timer = nil
 
 screen.connect_signal("request::wallpaper", function(_)
   if wallpaper_timer then return end  -- Already scheduled
-  wallpaper_timer = gears.timer.start_new(0.1, function()
-    -- Lock logic as above
-    if gears.filesystem.file_readable(lock_file) and is_fresh(lock_file, 10) then
-      wallpaper_timer = nil
-      return false
+  wallpaper_timer = gears.timer.start_new(3, function()
+    for scr in screen do
+      set_wallpaper(scr)
     end
-    awful.spawn.with_shell("touch " .. lock_file)
-    gears.timer.start_new(3, function()
-      for scr in screen do
-        set_wallpaper(scr)
-      end
-      awful.spawn.with_shell("rm -f " .. lock_file)
-      wallpaper_timer = nil
-      return false
-    end)
+    wallpaper_timer = nil
     return false
   end)
 end)
@@ -843,6 +820,20 @@ local function read_kv_file(filename)
   return entries
 end
 
+-- Write through a temp file and rename it into place: a write cut short while
+-- awesome is going down then leaves the previous file intact. Returns false
+-- when the file could not be written.
+local function write_lines_atomic(filename, lines)
+  local tmp = filename .. ".tmp"
+  local f = io.open(tmp, "w")
+  if not f then return false end
+  for _, line in ipairs(lines) do
+    f:write(line, "\n")
+  end
+  f:close()
+  return os.rename(tmp, filename) ~= nil
+end
+
 -- Merge into what is already on disk rather than replacing it. These files are
 -- written by whichever screen layout happens to be active, and a layout only
 -- knows about its own screens: saving from the laptop panel alone would drop the
@@ -853,15 +844,13 @@ local function update_kv_file(filename, entries)
     merged[key] = tostring(value)
   end
 
-  local f = io.open(filename, "w")
-  if not f then
-    debug_print("update_kv_file: could not open " .. filename)
-    return
-  end
+  local lines = {}
   for key, value in pairs(merged) do
-    f:write(key, "=", value, "\n")
+    table.insert(lines, key .. "=" .. value)
   end
-  f:close()
+  if not write_lines_atomic(filename, lines) then
+    debug_print("update_kv_file: could not write " .. filename)
+  end
 end
 
 -- Layouts belong to the four global tags, not to a screen, so they live in a
@@ -934,15 +923,12 @@ end
 local function save_focused_clients()
   local clients = {}
   for _, t in ipairs(root.tags()) do
-    -- Walk the global focus history and take the most recent client that is on
-    -- this tag. Same depth as focus_previous_client() uses.
-    for idx = 0, 9 do
-      local c = awful.client.focus.history.get(nil, idx)
-      if not c then break end
-      if c.window and my_utils.table_contains(c:tags(), t) then
-        clients[my_utils.get_first_word(t.name)] = c.window
-        break
-      end
+    -- Take the most recently focused client that is on this tag.
+    local c = latest_focused(function(candidate)
+      return candidate.window and my_utils.table_contains(candidate:tags(), t)
+    end)
+    if c then
+      clients[my_utils.get_first_word(t.name)] = c.window
     end
   end
   update_kv_file(tagsave_folder .. "/tagsave-clients", clients)
@@ -983,13 +969,7 @@ function save_current_tags(screens_table)
     end
     -- io.open can fail on a full or read-only cache dir; an error thrown here
     -- would abort the caller before it gets to restart awesome.
-    local f = io.open(filename, "w")
-    if f then
-      for _, tagname in pairs(active_tags) do
-          f:write(tagname, "\n")
-      end
-      f:close()
-    else
+    if not write_lines_atomic(filename, active_tags) then
       debug_print("save_current_tags: could not write " .. filename)
     end
   end
@@ -1202,25 +1182,11 @@ function get_screens()
 	return output_tbl
 end
 
-function get_tooltip(object_to_attach)
-  local tt = awful.tooltip({
-    align = 'bottom_right',
-    bg = my_theme.tooltip_bg,
-    fg = my_theme.tooltip_fg,
-    font = my_theme.font,
-    margin_topbottom = dpi(5),
-    objects = { object_to_attach },
-    text = '',
-    visible = false,
-  })
-  tt:set_shape(function(cr, width, height)
-    gears.shape.partially_rounded_rect(cr, width, height, false, true, true, true, 30)
-  end)
-  return tt
-end
-
 function detect_external_monitor()
-  for name, _ in pairs(awful.screen.focused().outputs) do
+  -- A fake screen carries no outputs of its own, the real half of the pair
+  -- holds the output of the physical monitor.
+  local s = panel_right_screen(awful.screen.focused())
+  for name, _ in pairs(s.outputs) do
     if name ~= 'eDP-1' then
       return true
     end

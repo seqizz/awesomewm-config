@@ -8,9 +8,6 @@ local gears = require('gears')
 local beautiful = require('beautiful')
 local my_utils = require('my_modules/my_utils')
 
--- get_tooltip lives in rc_functions.lua (global); pull it in like psi.lua does
-dofile(gears.filesystem.get_configuration_dir() .. 'my_modules/rc_functions.lua')
-
 local lain = require('lain')
 
 -- prefer BAT1 when present, else BAT0
@@ -26,7 +23,7 @@ local battery_image_widget = my_utils.svg_icon({
   mode = 'stroke',
 })
 
-local bat_tooltip = get_tooltip(battery_image_widget)
+local bat_tooltip = my_utils.get_tooltip(battery_image_widget)
 
 -- red bg used for the low-battery warning, matching capslock's warning color
 -- rather than a naughty popup (which lain's default low-battery notify fires)

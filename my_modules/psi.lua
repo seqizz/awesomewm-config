@@ -5,9 +5,6 @@ local my_theme = require('my_modules/my_theme')
 local dpi = require('beautiful').xresources.apply_dpi
 local gears = require('gears')
 
--- Helpful functions
-dofile(gears.filesystem.get_configuration_dir() .. "my_modules/rc_functions.lua")
-
 local psitext = wibox.widget({
   widget = wibox.widget.textbox,
   align = 'center',
@@ -35,7 +32,7 @@ local psiwidget = wibox.widget({
   layout = wibox.layout.fixed.horizontal,
 })
 
-psi_tooltip = get_tooltip(psiwidget)
+psi_tooltip = my_utils.get_tooltip(psiwidget)
 
 function psiwidget:check()
   local color = my_theme.fg_normal
