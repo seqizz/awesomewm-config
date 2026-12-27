@@ -2005,9 +2005,22 @@ local CLOSE_MATCH = table.concat({
 -- entry never had an expiry close withheld, so `dbus_open` is false and this
 -- leaves it alone. Ids are per-WM-session counters and restored rows drop
 -- theirs, so a stale entry cannot answer for a number it no longer owns.
+--
+-- A NO_HOLD_APPS row has no held id, yet its app can still withdraw it after
+-- the popup expired, and naughty drops that call just the same. Such a row
+-- answers through `unheld_dbus_id`, and only once naughty has destroyed the
+-- notification: until then naughty resolves the id itself and the 'destroyed'
+-- handler reports it. The expiry close already went out for it, so there is
+-- no id to release.
 local function app_withdrew(id)
   for i = 1, #entries do
     local e = entries[i]
+    local n = e.notification
+    if e.unheld_dbus_id == id and n and n._private and n._private.is_destroyed then
+      hub_event(e, 'source_withdrew', 'dismissed_by_command')
+      drop_matching(function(x) return x == e end, 'app withdrew expired id ' .. tostring(id))
+      return
+    end
     if e.dbus_id == id and holding(e) then
       hub_event(e, 'source_withdrew', 'dismissed_by_command')
       -- The spec answer to CloseNotification is a NotificationClosed naming
@@ -2888,9 +2901,13 @@ local function record(n, args)
   -- Only dbus-delivered notifications have an id an app knows about; the
   -- config's own internal toasts come in under INTERNAL_APP with no hints and
   -- nothing on the other end to activate.
-  local dbus_id
-  if n._private and n._private.freedesktop_hints and not matches_any(app, NO_HOLD_APPS) then
-    dbus_id = n.id
+  local dbus_id, unheld_dbus_id
+  if n._private and n._private.freedesktop_hints then
+    if matches_any(app, NO_HOLD_APPS) then
+      unheld_dbus_id = n.id
+    else
+      dbus_id = n.id
+    end
   end
 
   table.insert(entries, 1, {
@@ -2930,6 +2947,11 @@ local function record(n, args)
     -- restart has already dropped every one of them.
     dbus_id = dbus_id,
     dbus_open = false, -- set once the expiring popup's close has been withheld
+    -- Native id of a NO_HOLD_APPS notification. Its close goes out on expiry
+    -- as usual, so the row cannot be activated; the id is kept only to
+    -- recognise the app withdrawing it later (app_withdrew). Not persisted,
+    -- for the same reason as dbus_id.
+    unheld_dbus_id = unheld_dbus_id,
     seen = false, -- track whether this notification was viewed
   })
   if dbus_id then
