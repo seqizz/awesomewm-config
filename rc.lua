@@ -45,6 +45,8 @@ local dynamic_separator = require("my_modules/dynamic_separator")
 local notification_history = require("my_modules/notification_history")
 -- Publishes notification senders and the playing track for the slock status row.
 require("my_modules/slock_status")
+-- OSD toasts for USB devices (and optionally audio cards) plugged or unplugged.
+require("my_modules/hotplug")
 -- Floating-window movement guide: F10 shows Move/Expand/Shrink hints around the
 -- focused floating client. Exposes a global `movement_guide` for move_or_expand.
 require("my_modules/movement_guide")
