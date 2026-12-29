@@ -377,12 +377,21 @@ end
 
 -- Jump without interpolating: used when the OSD reappears on a different screen,
 -- where sliding would mean flying across the desktop.
+-- abort() rewinds the tween to time 0 and clears its slope, a state rubato's
+-- frame clock still counts as running: the next tick does arithmetic on the nil
+-- slope, the error kills the glib source and every tween freezes. Marking the
+-- tween as landed (time == duration) makes the tick skip it until the next
+-- target, which resets time and slope itself.
+local function jump(anim, pos)
+  anim.pos = pos
+  anim:abort() -- fires the subscriber once, so the popup follows
+  anim._time = anim.duration
+end
+
 local function snap(x, opacity)
   if x_anim then
-    x_anim.pos = x
-    x_anim:abort() -- fires the subscriber once, so popup.x follows
-    fade_anim.pos = opacity
-    fade_anim:abort()
+    jump(x_anim, x)
+    jump(fade_anim, opacity)
   else
     set_x(x)
     popup.opacity = opacity
